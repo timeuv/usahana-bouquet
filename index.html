@@ -14,6 +14,7 @@
     html, body {
       width: 100%;
       height: 100%;
+      height: 100dvh;
       overflow: hidden;
       background: #030306;
       color: #f5f5f8;
@@ -27,8 +28,8 @@
     canvas#stage {
       position: fixed;
       inset: 0;
-      width: 100vw;
-      height: 100vh;
+      width: 100%;
+      height: 100%;
       display: block;
       cursor: grab;
     }
@@ -270,9 +271,9 @@
             return;
           }
 
-          // Match exact 224x256 framing scaled cleanly to 320x368 NDC
-          float ndcX = p2.x * 3.571428 / depth;
-          float ndcY = -0.10 + (p2.y - 0.22) * 3.125 / depth;
+          // Symmetrically centered framing (ribbon tips & Usahana's pink ear equally framed!)
+          float ndcX = p2.x * 3.3925 / depth;
+          float ndcY = (p2.y - 0.26) * 2.95 / depth;
           float ndcZ = clamp((depth - 3.6) / 6.8 * 2.0 - 1.0, -0.999, 0.999);
           gl_Position = vec4(ndcX, ndcY, ndcZ, 1.0);
 
@@ -516,8 +517,9 @@
       let dpr = Math.min(window.devicePixelRatio || 1, 2);
 
       function resize() {
-        vpW = window.innerWidth;
-        vpH = window.innerHeight;
+        const vv = window.visualViewport;
+        vpW = vv ? vv.width : window.innerWidth;
+        vpH = vv ? vv.height : window.innerHeight;
         dpr = Math.min(window.devicePixelRatio || 1, 2);
         canvas.width = Math.round(vpW * dpr);
         canvas.height = Math.round(vpH * dpr);
@@ -525,10 +527,12 @@
         textCanvas.height = canvas.height;
       }
       window.addEventListener("resize", resize);
+      if (window.visualViewport) window.visualViewport.addEventListener("resize", resize);
       resize();
 
       function baseCellPx() {
-        return Math.min((vpW * 0.95) / GRID_W, (vpH * 0.90) / GRID_H);
+        // Fit sculpture symmetrically inside visible viewport with clean top/bottom/side margins
+        return Math.min((vpW * 1.20) / GRID_W, (vpH * 1.02) / GRID_H);
       }
 
       function smoothstep(lo, hi, x) {
