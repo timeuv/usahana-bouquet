@@ -1,0 +1,979 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>For You ♡</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230a0a0e'/%3E%3Crect x='6' y='6' width='9' height='9' rx='2' fill='%23007ad0'/%3E%3Crect x='17' y='6' width='9' height='9' rx='2' fill='%23ec4284'/%3E%3Crect x='6' y='17' width='9' height='9' rx='2' fill='%23ffe230'/%3E%3Crect x='17' y='17' width='9' height='9' rx='2' fill='%236cccf8'/%3E%3C/svg%3E" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@600&family=Noto+Sans+JP:wght@600&family=Noto+Sans+KR:wght@600&family=Noto+Sans+Thai:wght@500;600;700&display=swap" rel="stylesheet" />
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #030306;
+      color: #f5f5f8;
+      font-family: "Noto Sans Thai", "Inter", -apple-system, BlinkMacSystemFont, sans-serif;
+      user-select: none;
+      -webkit-user-select: none;
+      -webkit-touch-callout: none;
+      touch-action: none;
+    }
+
+    canvas#stage {
+      position: fixed;
+      inset: 0;
+      width: 100vw;
+      height: 100vh;
+      display: block;
+      cursor: grab;
+    }
+    canvas#stage:active { cursor: grabbing; }
+
+    /* Single delicate non-spoiler whisper that appears briefly then fades away */
+    .whisper {
+      position: fixed;
+      top: max(28px, env(safe-area-inset-top));
+      left: 50%;
+      transform: translate(-50%, 6px);
+      padding: 8px 20px;
+      border-radius: 999px;
+      background: rgba(16, 16, 22, 0.56);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      font-size: 14px;
+      font-weight: 500;
+      letter-spacing: 0.02em;
+      color: rgba(255, 255, 255, 0.9);
+      pointer-events: none;
+      white-space: nowrap;
+      opacity: 0;
+      transition: opacity 0.9s ease, transform 0.9s ease;
+      z-index: 10;
+    }
+    .whisper.show {
+      opacity: 1;
+      transform: translate(-50%, 0);
+    }
+
+    /* Clean minimal loader */
+    .loader {
+      position: fixed;
+      inset: 0;
+      background: #030306;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 14px;
+      transition: opacity 0.45s ease;
+      z-index: 20;
+    }
+    .loader.hidden {
+      opacity: 0;
+      pointer-events: none;
+    }
+    .diamond-spinner {
+      width: 34px;
+      height: 34px;
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 4px;
+    }
+    .diamond-spinner span {
+      border-radius: 2px;
+      animation: twinkle 1.15s ease-in-out infinite;
+    }
+    .diamond-spinner span:nth-child(1) { background: #007ad0; animation-delay: 0.00s; }
+    .diamond-spinner span:nth-child(2) { background: #fff7c6; animation-delay: 0.11s; }
+    .diamond-spinner span:nth-child(3) { background: #ec4284; animation-delay: 0.22s; }
+    .diamond-spinner span:nth-child(4) { background: #ffe230; animation-delay: 0.33s; }
+    .diamond-spinner span:nth-child(5) { background: #6cccf8; animation-delay: 0.44s; }
+    .diamond-spinner span:nth-child(6) { background: #a28ed0; animation-delay: 0.55s; }
+    .diamond-spinner span:nth-child(7) { background: #fa8e0c; animation-delay: 0.66s; }
+    .diamond-spinner span:nth-child(8) { background: #f472a8; animation-delay: 0.77s; }
+    .diamond-spinner span:nth-child(9) { background: #5ac064; animation-delay: 0.88s; }
+
+    @keyframes twinkle {
+      0%, 100% { opacity: 0.25; transform: scale(0.8); }
+      50% { opacity: 1; transform: scale(1.06); }
+    }
+  </style>
+</head>
+<body>
+  <canvas id="stage"></canvas>
+  <div class="whisper" id="whisper">ลองซูมดูสิ</div>
+  <div class="loader" id="loader">
+    <div class="diamond-spinner" aria-hidden="true">
+      <span></span><span></span><span></span>
+      <span></span><span></span><span></span>
+      <span></span><span></span><span></span>
+    </div>
+  </div>
+
+  <script>
+    (() => {
+      // High-detail WebGL offscreen target (silky smooth on mobile & desktop GPUs!)
+      const GL_W = 320;
+      const GL_H = 368;
+      const GRID_W = 224; // Logical coordinate space for zoom/pan & word grid
+      const GRID_H = 256;
+
+      // Multilingual "Sorry" woven secretly into every petal & Usahana when zoomed in
+      const SORRY_WORDS = [
+        "ขอโทษ",
+        "Sorry",
+        "ขอโทษนะ",
+        "ごめんなさい",
+        "미안해",
+        "对不起",
+        "Lo siento",
+        "Désolé",
+        "Scusa",
+        "Pardon",
+        "Es tut mir leid",
+        "Desculpa",
+        "Извини",
+        "Xin lỗi",
+        "Maaf",
+        "Özür dilerim",
+        "Συγγνώμη",
+        "آسف",
+        "माफ़ करना",
+        "Förlåt",
+        "Przepraszam",
+        "Pasensya na",
+        "סליחה",
+        "I'm sorry",
+        "ขอโทษจริงๆ",
+        "對不起",
+        "죄송해요",
+        "ごめんね",
+        "Perdón",
+        "Прости",
+      ];
+
+      const canvas = document.getElementById("stage");
+      const ctx = canvas.getContext("2d", { alpha: false });
+      const textCanvas = document.createElement("canvas");
+      const textCtx = textCanvas.getContext("2d");
+
+      const glCanvas = document.createElement("canvas");
+      glCanvas.width = GL_W;
+      glCanvas.height = GL_H;
+
+      const whisper = document.getElementById("whisper");
+      const loader = document.getElementById("loader");
+
+      // --- WebGL GPU Renderer (2-pass: 3D facets + GPU Contact AO / Outline) ---
+      const gl = glCanvas.getContext("webgl", {
+        alpha: true,
+        antialias: false,
+        depth: true,
+        premultipliedAlpha: false,
+        powerPreference: "high-performance",
+      });
+
+      if (!gl) {
+        loader.innerHTML = "<p style='color:#ccc;font-size:14px'>อุปกรณ์นี้ไม่รองรับ WebGL</p>";
+        return;
+      }
+
+      const VS_POINTS = `
+        precision highp float;
+        attribute vec3 aPos;
+        attribute vec2 aGrowSpk;
+        attribute vec3 aNrm;
+        attribute float aMatGrp;
+        attribute vec3 aCol;
+
+        uniform float uPosScale;
+        uniform float uTime;
+        uniform float uBEase;
+        uniform float uBLift;
+        uniform float uURaw;
+        uniform float uUDx;
+        uniform float uUDy;
+        uniform float uUTilt;
+        uniform float uSpin;
+        uniform float uPitch;
+
+        varying vec3 vColor;
+        varying float vDepthCode;
+
+        float sstep(float lo, float hi, float x) {
+          float t = clamp((x - lo) / (hi - lo), 0.0, 1.0);
+          return t * t * (3.0 - 2.0 * t);
+        }
+
+        void main() {
+          float mat = mod(aMatGrp + 0.25, 16.0);
+          float grp = floor((aMatGrp + 0.25) / 16.0);
+          float grow = aGrowSpk.x;
+          float spk = aGrowSpk.y * 6.2831853;
+          float bCut = 0.14 + 0.90 * uBEase;
+
+          // Discard hidden points offscreen cleanly
+          if (grp < 0.5 && grow > bCut) {
+            gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+            gl_PointSize = 0.0;
+            return;
+          }
+          if (grp > 0.5 && grp < 1.5 && uURaw <= 0.004) {
+            gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+            gl_PointSize = 0.0;
+            return;
+          }
+          if (grp > 2.5 && uURaw <= 0.01) {
+            gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+            gl_PointSize = 0.0;
+            return;
+          }
+
+          vec3 p = aPos * uPosScale;
+          vec3 n = normalize(aNrm + vec3(1e-5));
+
+          if (grp < 0.5) {
+            p.y += uBLift;
+          } else if (grp < 1.5) {
+            float ct = cos(uUTilt), st = sin(uUTilt);
+            float uy = p.y - 1.18;
+            p = vec3(p.x * ct - uy * st + uUDx, p.x * st + uy * ct + 1.18 + uUDy, p.z);
+            n = vec3(n.x * ct - n.y * st, n.x * st + n.y * ct, n.z);
+          } else if (grp < 2.5) {
+            p.y = mod(uTime * 0.11 + grow * 2.4, 2.4) - 1.25;
+            p.x += sin(uTime * 1.2 + spk) * 0.07;
+          } else {
+            p.y += uUDy * 0.78 + sin(uTime * 2.1 + spk) * 0.06;
+            p.x += uUDx * 0.85 + cos(uTime * 1.8 + spk) * 0.06;
+          }
+
+          // Full 360 turntable yaw + interactive pitch
+          float ca = cos(uSpin), sa = sin(uSpin);
+          vec3 p1 = vec3(p.x * ca + p.z * sa, p.y, -p.x * sa + p.z * ca);
+          vec3 n1 = vec3(n.x * ca + n.z * sa, n.y, -n.x * sa + n.z * ca);
+
+          float cp = cos(uPitch), sp = sin(uPitch);
+          vec3 p2 = vec3(p1.x, p1.y * cp - p1.z * sp, p1.y * sp + p1.z * cp);
+          vec3 n2 = normalize(vec3(n1.x, n1.y * cp - n1.z * sp, n1.y * sp + n1.z * cp));
+
+          float camZ = 6.9;
+          float depth = camZ - p2.z;
+          if (depth < 0.8) {
+            gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+            gl_PointSize = 0.0;
+            return;
+          }
+
+          // Match exact 224x256 framing scaled cleanly to 320x368 NDC
+          float ndcX = p2.x * 3.571428 / depth;
+          float ndcY = -0.10 + (p2.y - 0.22) * 3.125 / depth;
+          float ndcZ = clamp((depth - 3.6) / 6.8 * 2.0 - 1.0, -0.999, 0.999);
+          gl_Position = vec4(ndcX, ndcY, ndcZ, 1.0);
+
+          // Waterproof velvety point sizes on 320x368 GPU framebuffer
+          float ptSize = 2.6;
+          if (grp > 0.5 && grp < 1.5) ptSize = (mat > 6.5 && mat < 7.5) ? 2.0 : 2.35;
+          else if (grp >= 1.5) ptSize = 2.6;
+          gl_PointSize = ptSize;
+
+          // Studio lighting: two-sided normal, backlit petal translucency & satin specular
+          vec3 viewDir = normalize(vec3(0.0, 0.0, camZ) - p2);
+          if (dot(n2, viewDir) < 0.0) n2 = -n2;
+
+          vec3 keyLight = normalize(vec3(-0.55, 0.56, 0.62));
+          float ndotl = dot(n2, keyLight);
+          float diffuse = max((ndotl + 0.34) / 1.34, 0.0);
+          vec3 halfV = normalize(keyLight + viewDir);
+          float hdot = max(dot(n2, halfV), 0.0);
+          float h2 = hdot * hdot;
+          float h4 = h2 * h2;
+          float h8 = h4 * h4;
+          float spec = h8 * h8 * h2;
+
+          // Per-material ambient & satin sheen lookup
+          float amb = 0.46;
+          float shine = 0.14;
+          float transl = 0.0;
+          if (mat < 1.5) { amb = 0.46; shine = 0.14; transl = 0.40; }
+          else if (mat < 2.5) { amb = 0.54; shine = 0.16; transl = 0.40; }
+          else if (mat < 3.5) { amb = 0.34; shine = 0.10; transl = 0.35; }
+          else if (mat < 4.5) { amb = 0.42; shine = 0.08; }
+          else if (mat < 5.5) { amb = 0.48; shine = 0.42; }
+          else if (mat < 6.5) { amb = 0.66; shine = 0.14; }
+          else if (mat < 7.5) { amb = 0.78; shine = 0.06; }
+          else { amb = 0.85; shine = 0.25; }
+
+          float through = max(-ndotl, 0.0) * transl;
+          float light = amb + (1.08 - amb) * diffuse + through;
+          vec3 tint = mix(vec3(0.910, 0.839, 0.894), vec3(1.0, 0.957, 0.910), sstep(-0.2, 0.8, ndotl));
+
+          float spSin = max(sin(spk + uSpin * 3.0 + uTime * 2.1), 0.0);
+          float s2 = spSin * spSin;
+          float s4 = s2 * s2;
+          float twinkle = s4 * s4 * spSin * 0.12;
+
+          vec3 col = aCol * light * tint + vec3(shine * spec + twinkle);
+          if (uBEase < 0.995 && grp < 0.5) {
+            float gw = exp(-max(bCut - grow, 0.0) / 0.08) * (1.0 - uBEase) * 0.55;
+            col += vec3(1.0, 0.83, 0.60) * gw;
+          }
+
+          vColor = clamp(col, 0.0, 1.0);
+          // Encode linear depth in alpha: 0.08 = exempt from dark AO (face/sparkles), 0.15..0.96 = solid depth
+          if (mat > 6.5) {
+            vDepthCode = 0.08;
+          } else {
+            vDepthCode = clamp(0.15 + 0.80 * (depth - 4.0) / 5.5, 0.15, 0.95);
+          }
+        }
+      `;
+
+      const FS_POINTS = `
+        #ifdef GL_FRAGMENT_PRECISION_HIGH
+        precision highp float;
+        #else
+        precision mediump float;
+        #endif
+        varying vec3 vColor;
+        varying float vDepthCode;
+        void main() {
+          gl_FragColor = vec4(vColor, vDepthCode);
+        }
+      `;
+
+      const VS_POST = `
+        attribute vec2 aQuad;
+        varying vec2 vUv;
+        void main() {
+          vUv = aQuad * 0.5 + 0.5;
+          gl_Position = vec4(aQuad, 0.0, 1.0);
+        }
+      `;
+
+      const FS_POST = `
+        #ifdef GL_FRAGMENT_PRECISION_HIGH
+        precision highp float;
+        #else
+        precision mediump float;
+        #endif
+        uniform sampler2D uScene;
+        uniform vec2 uTexel;
+        uniform float uZoomLift;
+        varying vec2 vUv;
+
+        float sampleD(vec2 uv) {
+          float a = texture2D(uScene, clamp(uv, vec2(0.0), vec2(1.0))).a;
+          return a < 0.12 ? 0.99 : a;
+        }
+
+        void main() {
+          vec4 c = texture2D(uScene, vUv);
+          if (c.a < 0.01) {
+            gl_FragColor = vec4(0.0);
+            return;
+          }
+
+          float contact = 1.0;
+          if (c.a >= 0.12) {
+            float d0 = c.a;
+            float dL = sampleD(vUv + vec2(-uTexel.x, 0.0));
+            float dR = sampleD(vUv + vec2( uTexel.x, 0.0));
+            float dU = sampleD(vUv + vec2(0.0,  uTexel.y));
+            float dD = sampleD(vUv + vec2(0.0, -uTexel.y));
+            float closest = min(min(dL, dR), min(dU, dD));
+
+            // 8-tap Contact Ambient Occlusion ring on GPU
+            vec2 r1 = uTexel * 3.5;
+            vec2 r2 = uTexel * 2.5;
+            float around = (
+              sampleD(vUv + vec2( r1.x, 0.0)) + sampleD(vUv + vec2(-r1.x, 0.0)) +
+              sampleD(vUv + vec2(0.0,  r1.y)) + sampleD(vUv + vec2(0.0, -r1.y)) +
+              sampleD(vUv + vec2( r2.x,  r2.y)) + sampleD(vUv + vec2(-r2.x,  r2.y)) +
+              sampleD(vUv + vec2( r2.x, -r2.y)) + sampleD(vUv + vec2(-r2.x, -r2.y))
+            ) * 0.125;
+
+            float softAo = 1.0 - 0.44 * smoothstep(0.005, 0.11, d0 - around);
+            float edgeOut = 1.0 - 0.36 * smoothstep(0.008, 0.052, d0 - closest);
+            contact = softAo * edgeOut;
+          }
+
+          vec3 rgb = c.rgb * contact * 1.12;
+          // Lift color radiance smoothly when zoomed in so multilingual words glow clearly
+          rgb = rgb * mix(1.0, 1.18, uZoomLift) + vec3(0.095 * uZoomLift);
+          gl_FragColor = vec4(clamp(rgb, 0.0, 1.0), 1.0);
+        }
+      `;
+
+      function compileShader(type, src) {
+        const s = gl.createShader(type);
+        gl.shaderSource(s, src);
+        gl.compileShader(s);
+        if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) {
+          throw new Error(gl.getShaderInfoLog(s));
+        }
+        return s;
+      }
+
+      function createProgram(vsSrc, fsSrc) {
+        const p = gl.createProgram();
+        gl.attachShader(p, compileShader(gl.VERTEX_SHADER, vsSrc));
+        gl.attachShader(p, compileShader(gl.FRAGMENT_SHADER, fsSrc));
+        gl.linkProgram(p);
+        if (!gl.getProgramParameter(p, gl.LINK_STATUS)) {
+          throw new Error(gl.getProgramInfoLog(p));
+        }
+        return p;
+      }
+
+      const progPts = createProgram(VS_POINTS, FS_POINTS);
+      const progPost = createProgram(VS_POST, FS_POST);
+
+      // Offscreen FBO (RGBA8 texture + DEPTH_COMPONENT16 renderbuffer)
+      const fboTex = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, fboTex);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, GL_W, GL_H, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+
+      const depthRb = gl.createRenderbuffer();
+      gl.bindRenderbuffer(gl.RENDERBUFFER, depthRb);
+      gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT16, GL_W, GL_H);
+
+      const fbo = gl.createFramebuffer();
+      gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, fboTex, 0);
+      gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, depthRb);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+
+      const quadBuf = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, quadBuf);
+      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+
+      const ptBuf = gl.createBuffer();
+      let vertexCount = 0;
+      let posScale = 3.0;
+
+      // Attribute & uniform locations
+      const locPts = {
+        aPos: gl.getAttribLocation(progPts, "aPos"),
+        aGrowSpk: gl.getAttribLocation(progPts, "aGrowSpk"),
+        aNrm: gl.getAttribLocation(progPts, "aNrm"),
+        aMatGrp: gl.getAttribLocation(progPts, "aMatGrp"),
+        aCol: gl.getAttribLocation(progPts, "aCol"),
+        uPosScale: gl.getUniformLocation(progPts, "uPosScale"),
+        uTime: gl.getUniformLocation(progPts, "uTime"),
+        uBEase: gl.getUniformLocation(progPts, "uBEase"),
+        uBLift: gl.getUniformLocation(progPts, "uBLift"),
+        uURaw: gl.getUniformLocation(progPts, "uURaw"),
+        uUDx: gl.getUniformLocation(progPts, "uUDx"),
+        uUDy: gl.getUniformLocation(progPts, "uUDy"),
+        uUTilt: gl.getUniformLocation(progPts, "uUTilt"),
+        uSpin: gl.getUniformLocation(progPts, "uSpin"),
+        uPitch: gl.getUniformLocation(progPts, "uPitch"),
+      };
+      const locPost = {
+        aQuad: gl.getAttribLocation(progPost, "aQuad"),
+        uScene: gl.getUniformLocation(progPost, "uScene"),
+        uTexel: gl.getUniformLocation(progPost, "uTexel"),
+        uZoomLift: gl.getUniformLocation(progPost, "uZoomLift"),
+      };
+
+      // --- Precomputed Multilingual Word Tapestry ---
+      const ROW_STEP_CELLS = 1.85;
+      const TEXT_ROWS = Math.ceil(GRID_H / ROW_STEP_CELLS);
+      const wordRows = [];
+
+      function buildWordTapestry() {
+        wordRows.length = 0;
+        textCtx.font = "600 16px 'Noto Sans Thai', 'Noto Sans JP', 'Noto Sans KR', 'Inter', sans-serif";
+        const widths = SORRY_WORDS.map((w) => textCtx.measureText(w).width / 16.0);
+        for (let r = 0; r < TEXT_ROWS; r++) {
+          const row = [];
+          let wIdx = (r * 7 + Math.floor(r * 1.618)) % SORRY_WORDS.length;
+          let col = -((r * 2.7) % 4.8);
+          while (col < GRID_W + 4) {
+            const word = SORRY_WORDS[wIdx];
+            const span = widths[wIdx] * ROW_STEP_CELLS * 0.94;
+            row.push({ word, col, span });
+            col += span + ROW_STEP_CELLS * 0.42;
+            wIdx = (wIdx + 1) % SORRY_WORDS.length;
+          }
+          wordRows.push(row);
+        }
+      }
+
+      // --- Responsive Viewport & Smooth Camera State ---
+      let vpW = window.innerWidth;
+      let vpH = window.innerHeight;
+      let dpr = Math.min(window.devicePixelRatio || 1, 2);
+
+      function resize() {
+        vpW = window.innerWidth;
+        vpH = window.innerHeight;
+        dpr = Math.min(window.devicePixelRatio || 1, 2);
+        canvas.width = Math.round(vpW * dpr);
+        canvas.height = Math.round(vpH * dpr);
+        textCanvas.width = canvas.width;
+        textCanvas.height = canvas.height;
+      }
+      window.addEventListener("resize", resize);
+      resize();
+
+      function baseCellPx() {
+        return Math.min((vpW * 0.95) / GRID_W, (vpH * 0.90) / GRID_H);
+      }
+
+      function smoothstep(lo, hi, x) {
+        let t = (x - lo) / (hi - lo + 1e-8);
+        return t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t);
+      }
+
+      function clampFocus(fx, fy, z) {
+        if (z <= 1.03) return [GRID_W * 0.50, GRID_H * 0.50];
+        return [
+          Math.min(Math.max(fx, GRID_W * 0.14), GRID_W * 0.86),
+          Math.min(Math.max(fy, GRID_H * 0.08), GRID_H * 0.92),
+        ];
+      }
+
+      function screenToGrid(sx, sy, z, fx, fy) {
+        const cpx = baseCellPx() * z;
+        return [fx + (sx - vpW * 0.50) / cpx, fy + (sy - vpH * 0.50) / cpx];
+      }
+
+      // Animation + 360 orbit + smooth zoom/pan physics
+      let simTime = 0.0;
+      let lastTs = 0;
+      let userYaw = 0.0;
+      let yawVel = 0.0;
+      let userPitch = 0.19;
+      let targetPitch = 0.19;
+
+      let zoom = 1.0;
+      let targetZoom = 1.0;
+      let focusX = GRID_W * 0.50;
+      let focusY = GRID_H * 0.50;
+      let targetFocusX = focusX;
+      let targetFocusY = focusY;
+
+      let whisperDismissed = false;
+      let whisperTimer = null;
+
+      function hideWhisper() {
+        if (whisperDismissed) return;
+        whisperDismissed = true;
+        whisper.classList.remove("show");
+        if (whisperTimer) clearTimeout(whisperTimer);
+      }
+
+      function showWhisperBriefly() {
+        setTimeout(() => {
+          if (whisperDismissed) return;
+          whisper.classList.add("show");
+          whisperTimer = setTimeout(hideWhisper, 4200);
+        }, 700);
+      }
+
+      function animationPose(t) {
+        const bProg = Math.min(Math.max((t - 0.02) / 2.38, 0), 1);
+        const bEase = 1 - Math.pow(1 - bProg, 3);
+        const bLift = 0.24 * (1 - bEase);
+
+        const uRaw = Math.min(Math.max((t - 2.20) / 2.80, 0), 1);
+        const uEase = 1 - Math.pow(1 - uRaw, 2.6);
+        const swayAmp = Math.sin(uRaw * Math.PI) * (1 - 0.35 * uRaw);
+        const uDx = 0.22 * Math.sin(uRaw * Math.PI * 2.0) * swayAmp;
+        const uDy = 2.15 * (1 - uEase);
+        const uTilt = 0.15 * Math.cos(uRaw * Math.PI * 2.0) * swayAmp;
+
+        const landT = Math.max(t - 4.92, 0);
+        const cushion = (landT > 0 && landT < 1.3)
+          ? -0.055 * Math.exp(-landT * 4.4) * Math.sin(landT * 10.5)
+          : 0.0;
+        const seatedBlend = Math.min(Math.max((t - 4.90) / 0.8, 0), 1);
+        const idleBob = 0.016 * Math.sin((t - 5.0) * 2.6) * seatedBlend;
+
+        const spinBase = (t < 5.1)
+          ? (-0.18 + 0.036 * t)
+          : (-0.18 + 0.036 * 5.1 + 0.36 * (t - 5.1));
+
+        return {
+          bEase,
+          bLift: bLift + cushion * 0.50,
+          uRaw,
+          uDx,
+          uDy: uDy + cushion + idleBob,
+          uTilt,
+          spin: spinBase + userYaw,
+        };
+      }
+
+      function renderGPU(t, textAlpha) {
+        const pose = animationPose(t);
+
+        // Pass 1: Render 210k 3D facets into offscreen RGBA+Depth FBO
+        gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+        gl.viewport(0, 0, GL_W, GL_H);
+        gl.clearColor(0, 0, 0, 0);
+        gl.clearDepth(1.0);
+        gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+        gl.enable(gl.DEPTH_TEST);
+        gl.depthFunc(gl.LEQUAL);
+        gl.disable(gl.BLEND);
+
+        gl.useProgram(progPts);
+        gl.bindBuffer(gl.ARRAY_BUFFER, ptBuf);
+        gl.enableVertexAttribArray(locPts.aPos);
+        gl.vertexAttribPointer(locPts.aPos, 3, gl.SHORT, true, 16, 0);
+        gl.enableVertexAttribArray(locPts.aGrowSpk);
+        gl.vertexAttribPointer(locPts.aGrowSpk, 2, gl.UNSIGNED_BYTE, true, 16, 6);
+        gl.enableVertexAttribArray(locPts.aNrm);
+        gl.vertexAttribPointer(locPts.aNrm, 3, gl.BYTE, true, 16, 8);
+        gl.enableVertexAttribArray(locPts.aMatGrp);
+        gl.vertexAttribPointer(locPts.aMatGrp, 1, gl.UNSIGNED_BYTE, false, 16, 11);
+        gl.enableVertexAttribArray(locPts.aCol);
+        gl.vertexAttribPointer(locPts.aCol, 3, gl.UNSIGNED_BYTE, true, 16, 12);
+
+        gl.uniform1f(locPts.uPosScale, posScale);
+        gl.uniform1f(locPts.uTime, t);
+        gl.uniform1f(locPts.uBEase, pose.bEase);
+        gl.uniform1f(locPts.uBLift, pose.bLift);
+        gl.uniform1f(locPts.uURaw, pose.uRaw);
+        gl.uniform1f(locPts.uUDx, pose.uDx);
+        gl.uniform1f(locPts.uUDy, pose.uDy);
+        gl.uniform1f(locPts.uUTilt, pose.uTilt);
+        gl.uniform1f(locPts.uSpin, pose.spin);
+        gl.uniform1f(locPts.uPitch, userPitch);
+
+        gl.drawArrays(gl.POINTS, 0, vertexCount);
+
+        // Pass 2: GPU Contact AO + Depth-Edge Outline onto glCanvas
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+        gl.viewport(0, 0, GL_W, GL_H);
+        gl.disable(gl.DEPTH_TEST);
+        gl.clearColor(0, 0, 0, 0);
+        gl.clear(gl.COLOR_BUFFER_BIT);
+
+        gl.useProgram(progPost);
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, fboTex);
+        gl.uniform1i(locPost.uScene, 0);
+        gl.uniform2f(locPost.uTexel, 1.0 / GL_W, 1.0 / GL_H);
+        gl.uniform1f(locPost.uZoomLift, textAlpha);
+
+        gl.bindBuffer(gl.ARRAY_BUFFER, quadBuf);
+        gl.enableVertexAttribArray(locPost.aQuad);
+        gl.vertexAttribPointer(locPost.aQuad, 2, gl.FLOAT, false, 0, 0);
+        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+      }
+
+      function renderComposite(textAlpha) {
+        const w = canvas.width;
+        const h = canvas.height;
+        const cellPx = baseCellPx() * zoom * dpr;
+        const destW = GRID_W * cellPx;
+        const destH = GRID_H * cellPx;
+        const destX = w * 0.50 - focusX * cellPx;
+        const destY = h * 0.50 - focusY * cellPx;
+
+        // 1) Pure velvet black backdrop + delicate warm rose aura
+        ctx.fillStyle = "#030306";
+        ctx.fillRect(0, 0, w, h);
+
+        const auraCx = destX + destW * 0.50;
+        const auraCy = destY + destH * 0.48;
+        const auraR = Math.max(destW, destH) * 0.62;
+        const aura = ctx.createRadialGradient(auraCx, auraCy, auraR * 0.04, auraCx, auraCy, auraR);
+        aura.addColorStop(0.0, "rgba(255, 164, 198, 0.13)");
+        aura.addColorStop(0.45, "rgba(180, 120, 165, 0.05)");
+        aura.addColorStop(1.0, "rgba(0, 0, 0, 0)");
+        ctx.fillStyle = aura;
+        ctx.fillRect(0, 0, w, h);
+
+        // 2) Draw silky GPU-rendered 3D bouquet + Usahana (softly dims behind zoomed words)
+        const bgAlpha = 1.0 - 0.84 * textAlpha;
+        ctx.save();
+        ctx.globalAlpha = bgAlpha;
+        ctx.imageSmoothingEnabled = true;
+        ctx.drawImage(glCanvas, destX, destY, destW, destH);
+        ctx.restore();
+
+        // 3) Zoomed multilingual "Sorry" words masked pixel-perfectly by the live GPU sculpture!
+        if (textAlpha > 0.01) {
+          textCtx.globalCompositeOperation = "source-over";
+          textCtx.clearRect(0, 0, w, h);
+
+          const minCol = Math.max(0, Math.floor((0 - destX) / cellPx) - 10);
+          const maxCol = Math.min(GRID_W, Math.ceil((w - destX) / cellPx) + 10);
+          const minRow = Math.max(0, Math.floor((0 - destY) / (cellPx * ROW_STEP_CELLS)) - 1);
+          const maxRow = Math.min(TEXT_ROWS - 1, Math.ceil((h - destY) / (cellPx * ROW_STEP_CELLS)) + 1);
+
+          const fontPx = Math.max(7, cellPx * ROW_STEP_CELLS * 0.86);
+          textCtx.font = `600 ${fontPx.toFixed(1)}px 'Noto Sans Thai', 'Noto Sans JP', 'Noto Sans KR', 'Inter', sans-serif`;
+          textCtx.textBaseline = "middle";
+          textCtx.fillStyle = "#ffffff";
+
+          for (let r = minRow; r <= maxRow; r++) {
+            const sy = destY + (r + 0.5) * ROW_STEP_CELLS * cellPx;
+            const row = wordRows[r];
+            for (let j = 0; j < row.length; j++) {
+              const item = row[j];
+              if (item.col + item.span < minCol) continue;
+              if (item.col > maxCol) break;
+              textCtx.fillText(item.word, destX + item.col * cellPx, sy);
+            }
+          }
+
+          textCtx.globalCompositeOperation = "source-in";
+          textCtx.imageSmoothingEnabled = true;
+          textCtx.drawImage(glCanvas, destX, destY, destW, destH);
+
+          ctx.save();
+          ctx.globalAlpha = textAlpha;
+          ctx.drawImage(textCanvas, 0, 0);
+          ctx.restore();
+        }
+      }
+
+      // --- Smooth 360° Orbit + Anytime Pinch/Wheel Zoom + Pan Gestures ---
+      const pointers = new Map();
+      let lastPinchDist = 0;
+      let lastPinchMidX = 0;
+      let lastPinchMidY = 0;
+      let lastTapTime = 0;
+      let lastTapX = 0;
+      let lastTapY = 0;
+      let movedDuringTap = false;
+
+      function zoomAt(screenX, screenY, nextZoom) {
+        const clamped = Math.min(12.0, Math.max(1.0, nextZoom));
+        if (clamped > 1.25) hideWhisper();
+        const [gx, gy] = screenToGrid(screenX, screenY, targetZoom, targetFocusX, targetFocusY);
+        targetZoom = clamped;
+        if (clamped <= 1.05) {
+          targetFocusX = GRID_W * 0.50;
+          targetFocusY = GRID_H * 0.50;
+        } else {
+          const nextCpx = baseCellPx() * clamped;
+          const nfx = gx - (screenX - vpW * 0.50) / nextCpx;
+          const nfy = gy - (screenY - vpH * 0.50) / nextCpx;
+          [targetFocusX, targetFocusY] = clampFocus(nfx, nfy, clamped);
+        }
+      }
+
+      canvas.addEventListener("wheel", (e) => {
+        e.preventDefault();
+        const factor = Math.exp(-e.deltaY * 0.0022);
+        zoomAt(e.clientX, e.clientY, targetZoom * factor);
+      }, { passive: false });
+
+      canvas.addEventListener("pointerdown", (e) => {
+        canvas.setPointerCapture(e.pointerId);
+        pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        movedDuringTap = false;
+        yawVel = 0;
+        if (pointers.size === 2) {
+          const pts = Array.from(pointers.values());
+          lastPinchDist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+          lastPinchMidX = (pts[0].x + pts[1].x) * 0.5;
+          lastPinchMidY = (pts[0].y + pts[1].y) * 0.5;
+        }
+      });
+
+      canvas.addEventListener("pointermove", (e) => {
+        const prev = pointers.get(e.pointerId);
+        if (!prev) return;
+        const dx = e.clientX - prev.x;
+        const dy = e.clientY - prev.y;
+        prev.x = e.clientX;
+        prev.y = e.clientY;
+        if (Math.hypot(dx, dy) > 2) movedDuringTap = true;
+
+        // 2-finger pinch zoom + free 2-finger pan (mobile)
+        if (pointers.size === 2) {
+          const pts = Array.from(pointers.values());
+          const dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+          const midX = (pts[0].x + pts[1].x) * 0.5;
+          const midY = (pts[0].y + pts[1].y) * 0.5;
+          if (lastPinchDist > 4) {
+            zoomAt(midX, midY, targetZoom * (dist / lastPinchDist));
+            if (targetZoom > 1.15) {
+              const cpx = baseCellPx() * targetZoom;
+              const [nfx, nfy] = clampFocus(
+                targetFocusX - (midX - lastPinchMidX) / cpx,
+                targetFocusY - (midY - lastPinchMidY) / cpx,
+                targetZoom
+              );
+              targetFocusX = nfx;
+              targetFocusY = nfy;
+            }
+          }
+          lastPinchDist = dist;
+          lastPinchMidX = midX;
+          lastPinchMidY = midY;
+          return;
+        }
+
+        // Right-click or Shift+drag on desktop -> free pan
+        if ((e.buttons & 2) || e.shiftKey) {
+          if (targetZoom > 1.08) {
+            const cpx = baseCellPx() * zoom;
+            [targetFocusX, targetFocusY] = clampFocus(
+              targetFocusX - dx / cpx,
+              targetFocusY - dy / cpx,
+              targetZoom
+            );
+          }
+          return;
+        }
+
+        // Single-finger / left-drag: ALWAYS spins 360° smoothly!
+        const spinStep = dx * 0.0095;
+        userYaw += spinStep;
+        yawVel = spinStep * 0.85;
+
+        if (targetZoom > 1.20) {
+          // While zoomed in, vertical drag smoothly glides up/down from Usahana to the roses & bow
+          const cpx = baseCellPx() * zoom;
+          [targetFocusX, targetFocusY] = clampFocus(
+            targetFocusX,
+            targetFocusY - dy / cpx,
+            targetZoom
+          );
+        } else {
+          // At 1x view, vertical drag gently tilts 3D camera pitch
+          targetPitch = Math.min(Math.max(targetPitch + dy * 0.0045, -0.26), 0.72);
+        }
+      });
+
+      function onPointerUp(e) {
+        const wasSingle = pointers.size === 1;
+        pointers.delete(e.pointerId);
+        if (pointers.size < 2) lastPinchDist = 0;
+
+        // Clean double-tap / double-click zoom toggle
+        if (wasSingle && !movedDuringTap) {
+          const now = performance.now();
+          if (now - lastTapTime < 320 && Math.hypot(e.clientX - lastTapX, e.clientY - lastTapY) < 42) {
+            if (targetZoom < 2.2) {
+              zoomAt(e.clientX, e.clientY, 4.6);
+            } else {
+              targetZoom = 1.0;
+              targetFocusX = GRID_W * 0.50;
+              targetFocusY = GRID_H * 0.50;
+            }
+            lastTapTime = 0;
+          } else {
+            lastTapTime = now;
+            lastTapX = e.clientX;
+            lastTapY = e.clientY;
+          }
+        }
+      }
+      canvas.addEventListener("pointerup", onPointerUp);
+      canvas.addEventListener("pointercancel", onPointerUp);
+      canvas.addEventListener("contextmenu", (e) => e.preventDefault());
+
+      // Main 60 FPS loop
+      let autoPlay = true;
+      function tick(ts) {
+        if (!lastTs) lastTs = ts;
+        const dt = Math.min((ts - lastTs) / 1000, 0.05);
+        lastTs = ts;
+
+        const spring = 1 - Math.exp(-dt * 11.0);
+        zoom += (targetZoom - zoom) * spring;
+        focusX += (targetFocusX - focusX) * spring;
+        focusY += (targetFocusY - focusY) * spring;
+        userPitch += (targetPitch - userPitch) * spring;
+        if (Math.abs(targetZoom - zoom) < 0.002) zoom = targetZoom;
+
+        // Smooth inertial coasting after flick-spinning 360°
+        if (pointers.size === 0 && Math.abs(yawVel) > 0.0001) {
+          userYaw += yawVel;
+          yawVel *= Math.exp(-dt * 6.5);
+        }
+
+        // Gentle auto-spin when untouched (slower when deeply zoomed so words stay crisp & legible)
+        if (autoPlay && pointers.size === 0) {
+          const speedScale = zoom > 2.4 ? 0.30 : 1.0;
+          simTime += dt * speedScale;
+        }
+
+        const textAlpha = smoothstep(1.30, 3.00, zoom);
+        renderGPU(simTime, textAlpha);
+        renderComposite(textAlpha);
+
+        requestAnimationFrame(tick);
+      }
+
+      // --- Fast Startup: Load compact binary scene.bin generated by bouquet.py ---
+      async function boot() {
+        try {
+          if (document.fonts && document.fonts.ready) {
+            await document.fonts.ready.catch(() => {});
+          }
+          buildWordTapestry();
+
+          const res = await fetch("./scene.bin");
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          const ab = await res.arrayBuffer();
+          const hdr = new DataView(ab, 0, 16);
+          const magic = hdr.getUint32(0, true);
+          if (magic !== 0x55534148) throw new Error("Invalid scene.bin header");
+
+          vertexCount = hdr.getUint32(4, true);
+          posScale = hdr.getFloat32(8, true);
+
+          gl.bindBuffer(gl.ARRAY_BUFFER, ptBuf);
+          gl.bufferData(gl.ARRAY_BUFFER, new Uint8Array(ab, 16), gl.STATIC_DRAW);
+
+          loader.classList.add("hidden");
+          window.__USAHANA_READY__ = true;
+          window.__setPreviewView = (tSec, zVal = 1.0, fx = GRID_W * 0.5, fy = GRID_H * 0.5, yaw = 0.0, pitch = 0.19) => {
+            autoPlay = false;
+            simTime = tSec;
+            zoom = targetZoom = zVal;
+            focusX = targetFocusX = fx;
+            focusY = targetFocusY = fy;
+            userYaw = yaw;
+            userPitch = targetPitch = pitch;
+            const ta = smoothstep(1.30, 3.00, zoom);
+            renderGPU(simTime, ta);
+            renderComposite(ta);
+          };
+
+          const params = new URLSearchParams(window.location.search);
+          if (params.has("t")) {
+            whisper.classList.toggle("show", params.get("hint") === "1");
+            window.__setPreviewView(
+              parseFloat(params.get("t")),
+              parseFloat(params.get("z") || "1.0"),
+              parseFloat(params.get("fx") || String(GRID_W * 0.5)),
+              parseFloat(params.get("fy") || String(GRID_H * 0.5)),
+              parseFloat(params.get("yaw") || "0.0"),
+              parseFloat(params.get("pitch") || "0.19")
+            );
+          } else {
+            showWhisperBriefly();
+            requestAnimationFrame(tick);
+          }
+        } catch (err) {
+          console.error(err);
+          loader.innerHTML = `<p style="color:#f88;font-size:13px;padding:24px;text-align:center">${err.message}</p>`;
+        }
+      }
+
+      boot();
+    })();
+  </script>
+</body>
+</html>
